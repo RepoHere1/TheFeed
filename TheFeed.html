@@ -1,0 +1,149 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Feed Dashboard</title>
+    <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; max-width: 1100px; margin: 20px auto; padding: 0 20px; background: #f4f6f8; color: #333; }
+        h1 { color: #1a1a1a; border-bottom: 3px solid #ff4500; padding-bottom: 10px; display: flex; align-items: center; justify-content: space-between; }
+        .dashboard-grid { display: grid; grid-template-columns: 320px 1fr; gap: 25px; margin-top: 20px; }
+        .controls-panel { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); height: fit-content; }
+        .input-group { margin-bottom: 15px; }
+        label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 14px; }
+        input[type="text"] { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+        button { width: 100%; background: #ff4500; color: white; border: none; padding: 10px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; margin-top: 5px; }
+        button:hover { background: #e03d00; }
+        .topic-suggestions { margin-top: 20px; border-top: 1px solid #eee; padding-top: 15px; }
+        .suggestion-tag { display: inline-block; background: #e1e7ec; padding: 5px 10px; margin: 4px; border-radius: 15px; font-size: 12px; cursor: pointer; font-weight: 500; }
+        .suggestion-tag:hover { background: #ff4500; color: white; }
+        .saved-list { margin-top: 20px; max-height: 250px; overflow-y: auto; }
+        .feed-item-row { display: flex; align-items: center; justify-content: space-between; background: #f8f9fa; padding: 8px 12px; margin-bottom: 6px; border-radius: 6px; font-size: 13px; border-left: 3px solid #0066cc; }
+        .feed-item-row.active { border-left-color: #ff4500; background: #fff0eb; }
+        .feed-name { cursor: pointer; font-weight: 600; flex-grow: 1; }
+        .delete-btn { color: #cc0000; cursor: pointer; font-weight: bold; margin-left: 10px; border: none; background: none; }
+        .feed-stream { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .stream-header { font-size: 20px; font-weight: bold; margin-bottom: 15px; color: #ff4500; border-bottom: 1px solid #eee; padding-bottom: 5px; }
+        .post { margin-bottom: 15px; padding: 15px; border: 1px solid #eef2f5; border-radius: 8px; background: #fff; }
+        .post-title { font-size: 16px; margin: 0 0 8px 0; font-weight: 600; }
+        .post-title a { color: #0066cc; text-decoration: none; }
+        .post-meta { font-size: 12px; color: #777; display: flex; gap: 15px; }
+    </style>
+</head>
+<body>
+    <h1>
+        <span>🌐 Custom Feed Streamer</span>
+        <span style="font-size: 14px; color: #666;">Status: Active</span>
+    </h1>
+    <div class="dashboard-grid">
+        <div class="controls-panel">
+            <div class="input-group">
+                <label for="custom-subreddit">Subreddit Source</label>
+                <input type="text" id="custom-subreddit" placeholder="e.g., CryptoCurrency, Bitcoin, Stocks">
+                <button onclick="loadCustomInput()">Load Source</button>
+            </div>
+            <div class="input-group" style="margin-top: 20px;">
+                <label>Save to Permanent List</label>
+                <input type="text" id="save-label" placeholder="Display Name (e.g., My Crypto)">
+                <button onclick="saveCurrentToPermanent()" style="background: #28a745;">💾 Save to My List</button>
+            </div>
+            <div class="saved-list">
+                <label>My Saved Feeds</label>
+                <div id="persistent-feeds-container"></div>
+            </div>
+            <div class="topic-suggestions">
+                <label>Suggested Topics</label>
+                <div class="suggestion-tag" onclick="quickLoad('CryptoCurrency')">r/CryptoCurrency</div>
+                <div class="suggestion-tag" onclick="quickLoad('Bitcoin')">r/Bitcoin</div>
+                <div class="suggestion-tag" onclick="quickLoad('ethdev')">r/ethdev</div>
+                <div class="suggestion-tag" onclick="quickLoad('Stocks')">r/Stocks</div>
+                <div class="suggestion-tag" onclick="quickLoad('options')">r/options</div>
+                <div class="suggestion-tag" onclick="quickLoad('technology')">r/technology</div>
+                <div class="suggestion-tag" onclick="quickLoad('artificial')">r/artificial</div>
+            </div>
+        </div>
+        <div class="feed-stream">
+            <div id="current-stream-title" class="stream-header">r/CryptoCurrency Stream</div>
+            <div id="feed-container">Loading feed items...</div>
+        </div>
+    </div>
+    <script>
+        let currentSubreddit = "CryptoCurrency";
+        const proxyUrl = 'https://corsproxy.io';
+        let savedFeeds = JSON.parse(localStorage.getItem('myPermanentFeeds')) || [
+            { name: "Crypto Primary", source: "CryptoCurrency" },
+            { name: "Bitcoin Hub", source: "Bitcoin" }
+        ];
+        function renderSavedFeeds() {
+            const container = document.getElementById('persistent-feeds-container');
+            container.innerHTML = '';
+            savedFeeds.forEach((item, index) => {
+                const isActive = item.source.toLowerCase() === currentSubreddit.toLowerCase() ? 'active' : '';
+                container.innerHTML += `
+                    <div class="feed-item-row ${isActive}">
+                        <span class="feed-name" onclick="quickLoad('${item.source}')">${item.name} (${item.source})</span>
+                        <button class="delete-btn" onclick="deleteFeed(${index}); event.stopPropagation();">✕</button>
+                    </div>
+                `;
+            });
+        }
+        async function fetchRedditJSON(subreddit) {
+            currentSubreddit = subreddit;
+            document.getElementById('current-stream-title').innerText = `r/${subreddit} Stream`;
+            document.getElementById('feed-container').innerHTML = 'Fetching updated stream entries...';
+            renderSavedFeeds();
+            const targetUrl = encodeURIComponent(`https://reddit.com{subreddit}.json`);
+            try {
+                const response = await fetch(proxyUrl + targetUrl);
+                const data = await response.json();
+                const posts = data.data.children;
+                let htmlOutput = '';
+                if(!posts || posts.length === 0) {
+                    htmlOutput = '<p>No listings found for this community.</p>';
+                } else {
+                    posts.slice(0, 8).forEach(item => {
+                        const post = item.data;
+                        htmlOutput += `
+                            <div class="post">
+                                <h3 class="post-title">
+                                    <a href="https://reddit.com${post.permalink}" target="_blank">${post.title}</a>
+                                </h3>
+                                <div class="post-meta">
+                                    <span>🔺 ${post.ups} Upvotes</span>
+                                    <span>💬 ${post.num_comments} Comments</span>
+                                    <span>👤 u/${post.author}</span>
+                                </div>
+                            </div>
+                        `;
+                    });
+                }
+                document.getElementById('feed-container').innerHTML = htmlOutput;
+            } catch (error) {
+                document.getElementById('feed-container').innerHTML = `<p style="color:red;">Error connecting to r/${subreddit}. Verify spelling or proxy availability.</p>`;
+            }
+        }
+        function loadCustomInput() {
+            const inputVal = document.getElementById('custom-subreddit').value.trim().replace(/^r\//, '');
+            if(inputVal) { fetchRedditJSON(inputVal); }
+        }
+        function quickLoad(subreddit) {
+            document.getElementById('custom-subreddit').value = subreddit;
+            fetchRedditJSON(subreddit);
+        }
+        function saveCurrentToPermanent() {
+            const label = document.getElementById('save-label').value.trim();
+            if(!label) { alert('Please enter a display name.'); return; }
+            savedFeeds.push({ name: label, source: currentSubreddit });
+            localStorage.setItem('myPermanentFeeds', JSON.stringify(savedFeeds));
+            document.getElementById('save-label').value = '';
+            renderSavedFeeds();
+        }
+        function deleteFeed(index) {
+            savedFeeds.splice(index, 1);
+            localStorage.setItem('myPermanentFeeds', JSON.stringify(savedFeeds));
+            renderSavedFeeds();
+        }
+        fetchRedditJSON(currentSubreddit);
+    </script>
+</body>
+</html>
